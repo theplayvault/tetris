@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Tetris</title>
+  <link rel="preconnect" href="https://googleapis.com" />
+  <link rel="preconnect" href="https://gstatic.com" crossorigin />
+  <link href="https://googleapis.com" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+      font-family: "Press Start 2P", "Courier New", monospace;
+    }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background-color: #0b0d0b;
+      display: flex; justify-content: center; align-items: center;
+      touch-action: none;
+    }
+    #scaler { transform-origin: center center; display: flex; justify-content: center; align-items: center; }
+
+    /* Solid, stationary CRT monitor bezel */
+    .crt-screen {
+      position: relative;
+      background-color: #040c06;
+      border-radius: 26px;
+      padding: 1.1rem 1.4rem;
+      overflow: hidden;
+      color: #33ff66;
+      text-shadow: 0 0 6px rgba(51, 255, 102, 0.7), 0 0 14px rgba(51, 255, 102, 0.3);
+      box-shadow: inset 0 0 65px rgba(0, 0, 0, 0.95), 0 0 28px rgba(0, 0, 0, 0.9), 0 0 0 14px #181c19, 0 0 0 17px #28302a;
+    }
+    .crt-screen::before {
+      content: ""; position: absolute; inset: 0; z-index: 10; pointer-events: none;
+      background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.42) 50%),
+                  linear-gradient(90deg, rgba(255, 0, 0, 0.04), rgba(0, 255, 0, 0.03), rgba(0, 0, 255, 0.04));
+      background-size: 100% 4px, 6px 100%;
+      animation: subpixel-shimmer 0.016s steps(2, end) infinite;
+    }
+    .crt-screen::after {
+      content: ""; position: absolute; inset: 0; z-index: 11; pointer-events: none;
+      background: radial-gradient(circle at center, rgba(255, 255, 255, 0.04) 0%, rgba(0, 0, 0, 0.55) 100%);
+      animation: crt-flicker 0.033s infinite;
+    }
+    .scan-bar {
+      position: absolute; top: 0; left: 0; width: 100%; height: 18px;
+      background: linear-gradient(to bottom, rgba(51, 255, 102, 0), rgba(51, 255, 102, 0.09), rgba(51, 255, 102, 0));
+      z-index: 12; pointer-events: none;
+      animation: scan-roll 6s linear infinite;
+    }
+
+    /* High-frequency horizontal raster pixel jitter inside the tube */
+    .crt-content {
+      position: relative; z-index: 1; display: flex; flex-direction: column;
+      align-items: center;
+      animation: raster-pixel-jitter 0.016s steps(2, end) infinite;
+    }
+
+    h1 { font-size: 1.25rem; letter-spacing: 3px; margin-bottom: 10px; }
+
+    .top-controls {
+      display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; margin-bottom: 8px;
+    }
+    .crt-btn {
+      background: rgba(4, 22, 10, 0.92); color: #33ff66; border: 1.5px solid #33ff66;
+      padding: 6px 8px; font-size: 0.52rem;
+      cursor: pointer; text-shadow: inherit; box-shadow: 0 0 8px rgba(51, 255, 102, 0.25);
+    }
+    .crt-btn:hover, .crt-btn:active { background: #33ff66; color: #040c06; text-shadow: none; }
+
+    /* Multiplier Speed Bar (0x to 4x) */
+    .speed-bar-wrap {
+      width: 100%; display: flex; align-items: center; justify-content: center;
+      gap: 8px; margin-bottom: 10px; font-size: 0.56rem;
+      background: rgba(6, 28, 13, 0.75); border: 1px solid rgba(51, 255, 102, 0.45);
+      padding: 6px 10px;
+    }
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none; width: 120px; height: 6px;
+      background: #0a2e14; border: 1px solid #33ff66; outline: none; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none; width: 14px; height: 14px;
+      background: #33ff66; cursor: pointer; box-shadow: 0 0 8px #33ff66;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 14px; height: 14px; background: #33ff66; border: none;
+      cursor: pointer; box-shadow: 0 0 8px #33ff66;
+    }
+
+    /* Main Playfield + Side Panel */
+    .game-area { display: flex; gap: 14px; align-items: flex-start; position: relative; }
+    .board-wrap { position: relative; }
+    canvas {
+      display: block; background: #020804; border: 2px solid #33ff66;
+      box-shadow: 0 0 14px rgba(51, 255, 102, 0.25); image-rendering: pixelated;
+    }
+    .side-panel {
+      width: 148px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .stat-box {
+      border: 1.5px solid #33ff66; background: rgba(4, 18, 9, 0.85);
+      padding: 8px 6px; text-align: center;
+    }
+    .stat-label { font-size: 0.6rem; opacity: 0.85; margin-bottom: 6px; }
+    .stat-val { font-size: 0.92rem; }
+    #nextCanvas { margin: 4px auto 0 auto; border: 1px solid rgba(51, 255, 102, 0.5); }
+
+    .overlay-menu {
+      position: absolute; inset: 0; background: rgba(4, 12, 6, 0.9);
+      display: none; flex-direction: column; align-items: center; justify-content: center;
+      gap: 14px; z-index: 5; text-align: center; padding: 14px;
+    }
+    .overlay-menu.active { display: flex; }
+    .overlay-menu h2 { font-size: 1.05rem; letter-spacing: 1px; line-height: 1.4; }
+    .overlay-menu p { font-size: 0.62rem; line-height: 1.6; }
+
+    /* Toggleable Mobile Controls with Keybind Sub-labels */
+    .mobile-controls {
+      margin-top: 10px; display: flex; gap: 8px; justify-content: center; width: 100%;
+    }
+    .mobile-controls.hidden { display: none; }
+    .mob-btn {
+      flex: 1; max-width: 104px; height: 48px;
+      background: rgba(6, 30, 14, 0.9); color: #33ff66; border: 2px solid #33ff66;
+      border-radius: 6px; font-size: 0.56rem; line-height: 1.45;
+      cursor: pointer; box-shadow: 0 0 8px rgba(51, 255, 102, 0.25);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+    }
+    .mob-btn small { font-size: 0.46rem; opacity: 0.85; }
+    .mob-btn:active, .mob-btn.pressed { background: #33ff66; color: #040c06; }
+
+    .legend { margin-top: 8px; font-size: 0.5rem; opacity: 0.85; text-align: center; line-height: 1.5; }
+
+    /* High-speed horizontal raster dot-crawl (pixels oscillate left-right ~60-120 times/sec) */
+    @keyframes raster-pixel-jitter {
+      0% {
+        transform: translateX(-0.65px);
+        text-shadow: -0.8px 0 rgba(255, 40, 40, 0.45), 0.8px 0 rgba(40, 255, 255, 0.45), 0 0 6px rgba(51, 255, 102, 0.7);
+      }
+      50% {
+        transform: translateX(0.65px);
+        text-shadow: 0.8px 0 rgba(255, 40, 40, 0.45), -0.8px 0 rgba(40, 255, 255, 0.45), 0 0 6px rgba(51, 255, 102, 0.7);
+      }
+      100% {
+        transform: translateX(-0.65px);
+      }
+    }
+
+    @keyframes subpixel-shimmer {
+      0% { background-position: 0 0, 0 0; }
+      50% { background-position: 0 0, 1.5px 0; }
+      100% { background-position: 0 0, 0 0; }
+    }
+
+    @keyframes crt-flicker { 0% { opacity: 0.96; } 50% { opacity: 1; } 100% { opacity: 0.98; } }
+    @keyframes scan-roll { 0% { transform: translateY(-20px); } 100% { transform: translateY(780px); } }
+  </style>
+</head>
+<body>
+  <div id="scaler">
+    <div class="crt-screen" id="crtScreen">
+      <div class="scan-bar"></div>
+      <div class="crt-content">
+        <h1>Tetris</h1>
+        <div class="top-controls">
+          <button type="button" class="crt-btn" id="pauseBtn">PAUSE [ESC]</button>
+          <button type="button" class="crt-btn" id="mobToggleBtn">PAD:ON [M]</button>
+          <button type="button" class="crt-btn" id="sfxBtn">SFX:ON [N]</button>
+          <button type="button" class="crt-btn" id="bgmBtn">BGM:ON [B]</button>
+        </div>
+
+        <div class="speed-bar-wrap">
+          <span>SPEED:</span>
+          <input type="range" id="speedSlider" min="0" max="4" step="0.25" value="1" />
+          <span id="speedVal">1x</span>
+          <button type="button" class="crt-btn" id="resetSpeedBtn">RESET [R]</button>
+        </div>
+
+        <div class="game-area">
+          <div class="board-wrap">
+            <canvas id="board" width="240" height="480"></canvas>
+            <div class="overlay-menu active" id="overlayMenu">
+              <h2 id="overlayTitle">TETRIS 1989</h2>
+              <p id="overlaySub">PRESS ENTER OR CLICK START</p>
+              <button type="button" class="crt-btn" id="startBtn">START [ENTER]</button>
+            </div>
+          </div>
+
+          <div class="side-panel">
+            <div class="stat-box">
+              <div class="stat-label">NEXT</div>
+              <canvas id="nextCanvas" width="96" height="96"></canvas>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">SCORE</div>
+              <div class="stat-val" id="scoreEl">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">LINES</div>
+              <div class="stat-val" id="linesEl">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">LEVEL</div>
+              <div class="stat-val" id="levelEl">1</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mobile-controls" id="mobileControls">
+          <button type="button" class="mob-btn" id="btnLeft"><span>LEFT</span><small>[A / ◄]</small></button>
+          <button type="button" class="mob-btn" id="btnDown"><span>DOWN</span><small>[S / ▼]</small></button>
+          <button type="button" class="mob-btn" id="btnRight"><span>RIGHT</span><small>[D / ►]</small></button>
+          <button type="button" class="mob-btn" id="btnRotate"><span>ROTATE</span><small>[W / ▲]</small></button>
+        </div>
+
+        <div class="legend">
+          SPACE: HARD DROP · ESC/P: PAUSE · R: RESET SPEED
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const scaler = document.getElementById("scaler");
+    const crtScreen = document.getElementById("crtScreen");
+    const canvas = document.getElementById("board");
+    const ctx = canvas.getContext("2d");
+    const nextCanvas = document.getElementById("nextCanvas");
+    const nctx = nextCanvas.getContext("2d");
+
+    const scoreEl = document.getElementById("scoreEl");
+    const linesEl = document.getElementById("linesEl");
+    const levelEl = document.getElementById("levelEl");
+    const speedSlider = document.getElementById("speedSlider");
+    const speedVal = document.getElementById("speedVal");
+    const resetSpeedBtn = document.getElementById("resetSpeedBtn");
+    const pauseBtn = document.getElementById("pauseBtn");
+    const mobToggleBtn = document.getElementById("mobToggleBtn");
+    const mobileControls = document.getElementById("mobileControls");
+    const sfxBtn = document.getElementById("sfxBtn");
+    const bgmBtn = document.getElementById("bgmBtn");
+    const overlayMenu = document.getElementById("overlayMenu");
+    const overlayTitle = document.getElementById("overlayTitle");
+    const overlaySub = document.getElementById("overlaySub");
+    const startBtn = document.getElementById("startBtn");
+
+    function fitToViewport() {
+      scaler.style.transform = "scale(1)";
+      const rect = crtScreen.getBoundingClientRect();
+      const pad = 28;
+      const scale = Math.min(1.15, (window.innerWidth - pad) / rect.width, (window.innerHeight - pad) / rect.height);
+      scaler.style.transform = `scale(${scale})`;
+    }
+    window.addEventListener("resize", fitToViewport);
+
+    // Web Audio Synthesizer
+    let audioCtx = null;
+    let sfxOn = true;
+    let bgmOn = true;
+    let bgmTimer = null;
+    let bgmIndex = 0;
+
+    function getAudio() {
+      if (!audioCtx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) audioCtx = new AC();
+      }
+      if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+      return audioCtx;
+    }
+
+    function playTone(f1, f2, durSec, type = "square", vol = 0.06, delaySec = 0) {
+      if (!sfxOn) return;
+      const ac = getAudio();
+      if (!ac) return;
+      const t = ac.currentTime + delaySec;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(f1, t);
+      if (f2) osc.frequency.exponentialRampToValueAtTime(Math.max(20, f2), t + durSec);
+      gain.gain.setValueAtTime(vol, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + durSec);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(t);
+      osc.stop(t + durSec);
+    }
+
+    const sfx = {
+      move: () => playTone(260, 260, 0.035, "square", 0.04),
+      rotate: () => playTone(440, 620, 0.06, "square", 0.05),
+      drop: () => playTone(160, 75, 0.08, "triangle", 0.09),
+      clear: (count) => {
+        if (count === 4) {
+          [523.25, 659.25, 783.99, 1046.5].forEach((n, i) => playTone(n, null, 0.1, "square", 0.08, i * 0.07));
+        } else {
+          playTone(440, 880, 0.16, "square", 0.07);
+        }
+      },
+      gameOver: () => {
+        [330, 293.66, 261.63, 220, 164.81].forEach((n, i) => playTone(n, n * 0.9, 0.16, "sawtooth", 0.08, i * 0.15));
+      }
+    };
+
+    const N = {
+      R: 0,
+      E3: 164.81, A3: 220.00, B3: 246.94, C4: 261.63, D4: 293.66, E4: 329.63,
+      Gis4: 415.30, A4: 440.00, B4: 493.88, C5: 523.25, D5: 587.33,
+      E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.00
+    };
+
+    const KOROBEINIKI = [
+      [N.E5, N.E3, 2], [N.B4, N.E4, 1], [N.C5, N.E3, 1], [N.D5, N.E4, 2], [N.C5, N.E3, 1], [N.B4, N.E4, 1],
+      [N.A4, N.A3, 2], [N.A4, N.A4, 1], [N.C5, N.A3, 1], [N.E5, N.A4, 2], [N.D5, N.A3, 1], [N.C5, N.A4, 1],
+      [N.B4, N.Gis4, 3], [N.C5, N.E3, 1], [N.D5, N.E4, 2], [N.E5, N.E3, 2],
+      [N.C5, N.A3, 2], [N.A4, N.A4, 2], [N.A4, N.A3, 4],
+
+      [N.R, N.D4, 1], [N.D5, N.D4, 2], [N.F5, N.A4, 1], [N.A5, N.D4, 2], [N.G5, N.A4, 1], [N.F5, N.D4, 1],
+      [N.E5, N.C4, 3], [N.C5, N.G5, 1], [N.E5, N.C4, 2], [N.D5, N.G5, 1], [N.C5, N.C4, 1],
+      [N.B4, N.B3, 2], [N.B4, N.E4, 1], [N.C5, N.B3, 1], [N.D5, N.E4, 2], [N.E5, N.B3, 2],
+      [N.C5, N.A3, 2], [N.A4, N.A4, 2], [N.A4, N.A3, 4],
+
+      [N.E4, N.A3, 4], [N.C4, N.E4, 4],
+      [N.D4, N.Gis4, 4], [N.B3, N.E4, 4],
+      [N.C4, N.A3, 4], [N.A3, N.E4, 4],
+      [N.Gis4, N.E3, 4], [N.B3, N.E4, 4],
+
+      [N.E4, N.A3, 4], [N.C4, N.E4, 4],
+      [N.D4, N.Gis4, 4], [N.B3, N.E4, 4],
+      [N.C4, N.A3, 2], [N.E4, N.E4, 2], [N.A4, N.A3, 4],
+      [N.Gis4, N.E3, 6], [N.R, N.R, 2]
+    ];
+
+    function scheduleNextMusicStep() {
+      if (!bgmOn || !running || paused || gameOver) return;
+      const ac = getAudio();
+      if (!ac) return;
+
+      const [leadFreq, bassFreq, eighths] = KOROBEINIKI[bgmIndex % KOROBEINIKI.length];
+      const stepMs = Math.max(115, 165 - (level - 1) * 5);
+      const durSec = (eighths * stepMs) / 1000;
+      const t = ac.currentTime;
+
+      if (leadFreq > 0) {
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        osc.type = "square";
+        osc.frequency.setValueAtTime(leadFreq, t);
+        gain.gain.setValueAtTime(0.032, t);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + durSec * 0.92);
+        osc.connect(gain);
+        gain.connect(ac.destination);
+        osc.start(t);
+        osc.stop(t + durSec * 0.94);
+      }
+
+      if (bassFreq > 0) {
+        const bOsc = ac.createOscillator();
+        const bGain = ac.createGain();
+        bOsc.type = "triangle";
+        bOsc.frequency.setValueAtTime(bassFreq, t);
+        bGain.gain.setValueAtTime(0.042, t);
+        bGain.gain.exponentialRampToValueAtTime(0.001, t + durSec * 0.9);
+        bOsc.connect(bGain);
+        bGain.connect(ac.destination);
+        bOsc.start(t);
+        bOsc.stop(t + durSec * 0.92);
+      }
+
+      bgmIndex++;
+      bgmTimer = setTimeout(scheduleNextMusicStep, eighths * stepMs);
+    }
+
+    function stopMusic() {
+      if (bgmTimer) {
+        clearTimeout(bgmTimer);
+        bgmTimer = null;
+      }
+    }
+
+    function startMusic() {
+      stopMusic();
+      if (bgmOn && running && !paused && !gameOver) {
+        scheduleNextMusicStep();
+      }
+    }
+    const COLS = 10;
+    const ROWS = 20;
+    const BLOCK = 24;
+
+    const PIECE_SHADES = [
+      null,
+      "#33ff66",
+      "#22c55e",
+      "#86efac",
+      "#4ade80",
+      "#16a34a",
+      "#a7f3d0",
+      "#15803d"
+    ];
+
+    const SHAPES = [
+      [],
+      [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+      [[2,0,0],[2,2,2],[0,0,0]],
+      [[0,0,3],[3,3,3],[0,0,0]],
+      [[4,4],[4,4]],
+      [[0,5,5],[5,5,0],[0,0,0]],
+      [[0,6,0],[6,6,6],[0,0,0]],
+      [[7,7,0],[0,7,7],[0,0,0]]
+    ];
+
+    let board = [];
+    let score = 0;
+    let lines = 0;
+    let level = 1;
+    let speedMultiplier = 1;
+    let lastDropTime = 0;
+
+    let running = false;
+    let paused = false;
+    let gameOver = false;
+
+    let current = null;
+    let nextType = 1;
+
+    function createBoard() {
+      return Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+    }
+
+    function randomPieceType() {
+      return Math.floor(Math.random() * 7) + 1;
+    }
+
+    function cloneMatrix(m) {
+      return m.map(row => [...row]);
+    }
+
+    function getDropIntervalMs() {
+      if (speedMultiplier <= 0) return Infinity;
+      const levelBaseMs = Math.max(150, 700 - (level - 1) * 50);
+      return levelBaseMs / speedMultiplier;
+    }
+
+    function setSpeedMultiplier(mult) {
+      speedMultiplier = Math.max(0, Math.min(4, mult));
+      speedSlider.value = String(speedMultiplier);
+      speedVal.textContent = `${speedMultiplier}x`;
+      lastDropTime = performance.now();
+    }
+
+    function updateHud() {
+      scoreEl.textContent = String(score);
+      linesEl.textContent = String(lines);
+      levelEl.textContent = String(level);
+    }
+
+    function collide(grid, piece) {
+      const m = piece.matrix;
+      for (let r = 0; r < m.length; r++) {
+        for (let c = 0; c < m[r].length; c++) {
+          if (m[r][c] === 0) continue;
+          const bx = piece.x + c;
+          const by = piece.y + r;
+          if (bx < 0 || bx >= COLS || by >= ROWS) return true;
+          if (by >= 0 && grid[by][bx] !== 0) return true;
+        }
+      }
+      return false;
+    }
+
+    function spawnPiece() {
+      const type = nextType;
+      nextType = randomPieceType();
+      const matrix = cloneMatrix(SHAPES[type]);
+      current = {
+        type,
+        matrix,
+        x: Math.floor((COLS - matrix.length) / 2),
+        y: 0
+      };
+      drawNextPiece();
+
+      if (collide(board, current)) {
+        gameOver = true;
+        running = false;
+        stopMusic();
+        sfx.gameOver();
+        overlayTitle.textContent = "GAME OVER";
+        overlaySub.textContent = `SCORE:${score} LINES:${lines}`;
+        startBtn.textContent = "AGAIN [ENTER]";
+        overlayMenu.classList.add("active");
+      }
+    }
+
+    function mergePiece() {
+      const m = current.matrix;
+      for (let r = 0; r < m.length; r++) {
+        for (let c = 0; c < m[r].length; c++) {
+          if (m[r][c] !== 0 && current.y + r >= 0) {
+            board[current.y + r][current.x + c] = m[r][c];
+          }
+        }
+      }
+    }
+
+    function sweepLines() {
+      let cleared = 0;
+      for (let r = ROWS - 1; r >= 0; r--) {
+        if (board[r].every(cell => cell !== 0)) {
+          board.splice(r, 1);
+          board.unshift(Array(COLS).fill(0));
+          cleared++;
+          r++;
+        }
+      }
+      if (cleared > 0) {
+        score += pts[cleared] * level;
+        lines += cleared;
+        level = Math.floor(lines / 10) + 1;
+        sfx.clear(cleared);
+        updateHud();
+      }
+    }
+
+    function rotateMatrix(matrix) {
+      const len = matrix.length;
+      const res = Array.from({ length: len }, () => Array(len).fill(0));
+      for (let r = 0; r < len; r++) {
+        for (let c = 0; c < len; c++) {
+          res[c][len - 1 - r] = matrix[r][c];
+        }
+      }
+      return res;
+    }
+
+    function rotatePiece() {
+      if (!running || paused || gameOver || !current) return;
+      const prev = current.matrix;
+      const prevX = current.x;
+      current.matrix = rotateMatrix(prev);
+
+      const kicks = [0, -1, 1, -2, 2];
+      for (const offset of kicks) {
+        current.x = prevX + offset;
+        if (!collide(board, current)) {
+          sfx.rotate();
+          return;
+        }
+      }
+      current.matrix = prev;
+      current.x = prevX;
+    }
+
+    function moveHorizontal(dir) {
+      if (!running || paused || gameOver || !current) return;
+      current.x += dir;
+      if (collide(board, current)) {
+        current.x -= dir;
+      } else {
+        sfx.move();
+      }
+    }
+
+    function dropOneStep(manual = false) {
+      if (!running || paused || gameOver || !current) return;
+      current.y++;
+      if (collide(board, current)) {
+        current.y--;
+        mergePiece();
+        sfx.drop();
+        sweepLines();
+        spawnPiece();
+      } else if (manual) {
+        score += 1;
+        updateHud();
+      }
+      lastDropTime = performance.now();
+    }
+
+    function hardDrop() {
+      if (!running || paused || gameOver || !current) return;
+      let dropped = 0;
+      while (!collide(board, { ...current, y: current.y + 1 })) {
+        current.y++;
+        dropped++;
+      }
+      score += dropped * 2;
+      updateHud();
+      mergePiece();
+      sfx.drop();
+      sweepLines();
+      spawnPiece();
+      lastDropTime = performance.now();
+    }
+    function drawCell(context, x, y, typeId, size = BLOCK) {
+      const color = PIECE_SHADES[typeId] || "#33ff66";
+      const px = x * size;
+      const py = y * size;
+
+      context.fillStyle = color;
+      context.fillRect(px + 1, py + 1, size - 2, size - 2);
+
+      context.fillStyle = "rgba(255, 255, 255, 0.35)";
+      context.fillRect(px + 2, py + 2, size - 4, 3);
+      context.fillRect(px + 2, py + 2, 3, size - 4);
+
+      context.fillStyle = "rgba(0, 20, 8, 0.45)";
+      context.fillRect(px + 2, py + size - 5, size - 4, 3);
+    }
+
+    function drawNextPiece() {
+      nctx.fillStyle = "#020804";
+      nctx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+      const m = SHAPES[nextType];
+      const size = 20;
+      const offsetX = (nextCanvas.width - m.length * size) / 2;
+      const offsetY = (nextCanvas.height - m.length * size) / 2;
+
+      for (let r = 0; r < m.length; r++) {
+        for (let c = 0; c < m[r].length; c++) {
+          if (m[r][c] !== 0) {
+            nctx.save();
+            nctx.translate(offsetX, offsetY);
+            drawCell(nctx, c, r, m[r][c], size);
+            nctx.restore();
+          }
+        }
+      }
+    }
+
+    function drawBoard() {
+      ctx.fillStyle = "#020804";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = "rgba(51, 255, 102, 0.08)";
+      ctx.lineWidth = 1;
+      for (let c = 1; c < COLS; c++) {
+        ctx.beginPath();
+        ctx.moveTo(c * BLOCK, 0);
+        ctx.lineTo(c * BLOCK, canvas.height);
+        ctx.stroke();
+      }
+      for (let r = 1; r < ROWS; r++) {
+        ctx.beginPath();
+        ctx.moveTo(0, r * BLOCK);
+        ctx.lineTo(canvas.width, r * BLOCK);
+        ctx.stroke();
+      }
+
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if (board[r][c] !== 0) drawCell(ctx, c, r, board[r][c]);
+        }
+      }
+
+      if (current && !gameOver) {
+        let ghostY = current.y;
+        while (!collide(board, { ...current, y: ghostY + 1 })) ghostY++;
+        ctx.strokeStyle = "rgba(51, 255, 102, 0.35)";
+        ctx.lineWidth = 1.5;
+        for (let r = 0; r < current.matrix.length; r++) {
+          for (let c = 0; c < current.matrix[r].length; c++) {
+            if (current.matrix[r][c] !== 0) {
+              ctx.strokeRect((current.x + c) * BLOCK + 2, (ghostY + r) * BLOCK + 2, BLOCK - 4, BLOCK - 4);
+            }
+          }
+        }
+
+        for (let r = 0; r < current.matrix.length; r++) {
+          for (let c = 0; c < current.matrix[r].length; c++) {
+            if (current.matrix[r][c] !== 0 && current.y + r >= 0) {
+              drawCell(ctx, current.x + c, current.y + r, current.matrix[r][c]);
+            }
+          }
+        }
+      }
+    }
+
+    function startGame() {
+      getAudio();
+      board = createBoard();
+      score = 0;
+      lines = 0;
+      level = 1;
+      gameOver = false;
+      paused = false;
+      running = true;
+      bgmIndex = 0;
+      nextType = randomPieceType();
+      overlayMenu.classList.remove("active");
+      pauseBtn.textContent = "PAUSE [ESC]";
+      updateHud();
+      spawnPiece();
+      lastDropTime = performance.now();
+      startMusic();
+    }
+
+    function togglePause() {
+      if (!running || gameOver) return;
+      paused = !paused;
+      if (paused) {
+        stopMusic();
+        overlayTitle.textContent = "PAUSED";
+        overlaySub.textContent = "PRESS ESC OR RESUME";
+        startBtn.textContent = "RESUME [ESC]";
+        overlayMenu.classList.add("active");
+        pauseBtn.textContent = "RESUME [ESC]";
+      } else {
+        overlayMenu.classList.remove("active");
+        pauseBtn.textContent = "PAUSE [ESC]";
+        lastDropTime = performance.now();
+        startMusic();
+      }
+    }
+
+    function togglePad() {
+      const isHidden = mobileControls.classList.toggle("hidden");
+      mobToggleBtn.textContent = isHidden ? "PAD:OFF [M]" : "PAD:ON [M]";
+      fitToViewport();
+    }
+
+    function toggleSfx() {
+      sfxOn = !sfxOn;
+      sfxBtn.textContent = sfxOn ? "SFX:ON [N]" : "SFX:OFF [N]";
+      if (sfxOn) sfx.rotate();
+    }
+
+    function toggleBgm() {
+      bgmOn = !bgmOn;
+      bgmBtn.textContent = bgmOn ? "BGM:ON [B]" : "BGM:OFF [B]";
+      if (bgmOn) startMusic();
+      else stopMusic();
+    }
+
+    function resetSpeed() {
+      setSpeedMultiplier(1);
+      sfx.rotate();
+    }
+
+    startBtn.addEventListener("click", () => {
+      if (paused) togglePause();
+      else startGame();
+    });
+    pauseBtn.addEventListener("click", togglePause);
+    speedSlider.addEventListener("input", () => setSpeedMultiplier(Number(speedSlider.value)));
+    resetSpeedBtn.addEventListener("click", resetSpeed);
+    mobToggleBtn.addEventListener("click", togglePad);
+    sfxBtn.addEventListener("click", toggleSfx);
+    bgmBtn.addEventListener("click", toggleBgm);
+
+    window.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) {
+        e.preventDefault();
+      }
+      if (k === "p" || e.key === "Escape") {
+        togglePause();
+        return;
+      }
+      if (k === "m") { togglePad(); return; }
+      if (k === "n") { toggleSfx(); return; }
+      if (k === "b") { toggleBgm(); return; }
+      if (k === "r") { resetSpeed(); return; }
+
+      if (k === "enter" && (!running || gameOver)) {
+        startGame();
+        return;
+      }
+      if (!running || paused || gameOver) return;
+
+      if (k === "arrowleft" || k === "a") moveHorizontal(-1);
+      else if (k === "arrowright" || k === "d") moveHorizontal(1);
+      else if (k === "arrowdown" || k === "s") dropOneStep(true);
+      else if (k === "arrowup" || k === "w") rotatePiece();
+      else if (k === " ") hardDrop();
+    });
+
+    function bindHoldButton(btn, actionFn, repeatMs = 110) {
+      let timer = null;
+      const start = (e) => {
+        e.preventDefault();
+        btn.classList.add("pressed");
+        actionFn();
+        if (repeatMs > 0) {
+          timer = setInterval(actionFn, repeatMs);
+        }
+      };
+      const stop = () => {
+        btn.classList.remove("pressed");
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      };
+      btn.addEventListener("pointerdown", start);
+      btn.addEventListener("pointerup", stop);
+      btn.addEventListener("pointerleave", stop);
+      btn.addEventListener("pointercancel", stop);
+    }
+
+    bindHoldButton(document.getElementById("btnLeft"), () => moveHorizontal(-1), 115);
+    bindHoldButton(document.getElementById("btnRight"), () => moveHorizontal(1), 115);
+    bindHoldButton(document.getElementById("btnDown"), () => dropOneStep(true), 75);
+    bindHoldButton(document.getElementById("btnRotate"), () => rotatePiece(), 0);
+
+    function loop(now) {
+      if (running && !paused && !gameOver) {
+        const intervalMs = getDropIntervalMs();
+        if (Number.isFinite(intervalMs) && now - lastDropTime >= intervalMs) {
+          dropOneStep(false);
+        }
+      }
+      drawBoard();
+      requestAnimationFrame(loop);
+    }
+
+    board = createBoard();
+    setSpeedMultiplier(1);
+    drawNextPiece();
+    fitToViewport();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
